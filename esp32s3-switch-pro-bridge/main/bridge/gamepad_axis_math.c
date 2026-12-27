@@ -1,83 +1,34 @@
 #include "gamepad_axis_math.h"
 
-#include "internal_gamepad_state.h"
+#include <stdlib.h>
+#include "switch2_state.h"
 
-uint16_t gamepad_axis_normalize_12bit(uint16_t value,
-                                      uint16_t center,
-                                      uint16_t deadzone,
-                                      uint16_t physical_full_scale)
+uint16_t gamepad_axis_normalize(uint16_t value, uint16_t center)
 {
-    if (physical_full_scale <= deadzone) {
-        return INTERNAL_GAMEPAD_AXIS_CENTER;
+    int32_t delta = (int32_t)value - center;
+    int32_t magnitude = abs((int)delta) - (int32_t)GAMEPAD_AXIS_DEADZONE;
+    if (magnitude <= 0) {
+        return SWITCH2_AXIS_CENTER;
     }
 
-    int32_t delta = (int32_t)value - (int32_t)center;
-    bool negative = delta < 0;
-    int32_t magnitude = negative ? -delta : delta;
-    if (magnitude <= deadzone) {
-        return INTERNAL_GAMEPAD_AXIS_CENTER;
-    }
-
-    int32_t usable = (int32_t)physical_full_scale - deadzone;
-    int32_t target = negative ?
-        INTERNAL_GAMEPAD_AXIS_CENTER :
-        (INTERNAL_GAMEPAD_AXIS_MAX - INTERNAL_GAMEPAD_AXIS_CENTER);
-    int32_t scaled =
-        ((magnitude - deadzone) * target + usable / 2) / usable;
+    int32_t usable = GAMEPAD_AXIS_PRO2_FULL_SCALE_RANGE - GAMEPAD_AXIS_DEADZONE;
+    int32_t target = delta < 0 ? SWITCH2_AXIS_CENTER : SWITCH2_AXIS_MAX - SWITCH2_AXIS_CENTER;
+    int32_t scaled = (magnitude * target + usable / 2) / usable;
     if (scaled > target) {
         scaled = target;
     }
-
-    int32_t output = negative ?
-        (INTERNAL_GAMEPAD_AXIS_CENTER - scaled) :
-        (INTERNAL_GAMEPAD_AXIS_CENTER + scaled);
-    return internal_gamepad_state_clamp_axis(output);
+    return (uint16_t)(SWITCH2_AXIS_CENTER + (delta < 0 ? -scaled : scaled));
 }
 
-uint8_t gamepad_axis_12bit_to_u8(uint16_t value, bool invert)
+uint16_t gamepad_axis_snap_center(uint16_t value)
 {
-    value = internal_gamepad_state_snap_axis_center(value);
-    if (value == INTERNAL_GAMEPAD_AXIS_CENTER) {
-        return 0x80;
-    }
-
-    uint32_t mapped =
-        ((uint32_t)value * 255u + INTERNAL_GAMEPAD_AXIS_MAX / 2u) /
-        INTERNAL_GAMEPAD_AXIS_MAX;
-    return invert ? (uint8_t)(0xffu - mapped) : (uint8_t)mapped;
+    return abs((int)value - SWITCH2_AXIS_CENTER) <= (int)GAMEPAD_AXIS_DEADZONE ?
+        SWITCH2_AXIS_CENTER : value;
 }
 
-int16_t gamepad_axis_12bit_to_i16(uint16_t value, bool invert)
+void gamepad_axis_pack_pair(uint8_t out[3], uint16_t x, uint16_t y)
 {
-    value = internal_gamepad_state_snap_axis_center(value);
-    int32_t centered = (int32_t)value - INTERNAL_GAMEPAD_AXIS_CENTER;
-    int32_t scaled = centered >= 0 ?
-        (centered * 32767) /
-            (INTERNAL_GAMEPAD_AXIS_MAX - INTERNAL_GAMEPAD_AXIS_CENTER) :
-        (centered * 32768) / INTERNAL_GAMEPAD_AXIS_CENTER;
-    if (invert) {
-        scaled = -scaled;
-    }
-    if (scaled < -32768) {
-        return -32768;
-    }
-    if (scaled > 32767) {
-        return 32767;
-    }
-    return (int16_t)scaled;
-}
-
-void gamepad_axis_pack_12bit_pair(uint8_t *out,
-                                  uint16_t x,
-                                  uint16_t y)
-{
-    if (!out) {
-        return;
-    }
-
-    x = internal_gamepad_state_clamp_axis(x);
-    y = internal_gamepad_state_clamp_axis(y);
-    out[0] = (uint8_t)(x & 0xffu);
-    out[1] = (uint8_t)(((x >> 8) & 0x0fu) | ((y & 0x0fu) << 4));
-    out[2] = (uint8_t)((y >> 4) & 0xffu);
+    out[0] = (uint8_t)x;
+    out[1] = (uint8_t)(((x >> 8) & 0x0f) | ((y & 0x0f) << 4));
+    out[2] = (uint8_t)(y >> 4);
 }

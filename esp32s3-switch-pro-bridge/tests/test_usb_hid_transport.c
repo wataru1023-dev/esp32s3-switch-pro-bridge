@@ -112,8 +112,6 @@ static transfer_t s_transfers[128];
 static size_t s_transfer_count;
 static bool s_endpoint_ready[2] = {true, true};
 static bool s_reject_next_submission;
-static unsigned s_rate_success, s_rate_failure;
-static unsigned s_control_commands;
 static unsigned s_rumble_reports;
 static uint8_t s_last_rumble[8];
 
@@ -146,35 +144,18 @@ esp_err_t tinyusb_driver_install(const tinyusb_config_t *config)
     return ESP_OK;
 }
 
-bool app_log_debug_enabled(void) { return false; }
-void usb_switch2_vendor_init(void) {}
-void usb_switch2_vendor_reset_hid_guard(void) {}
-void usb_switch2_vendor_switch_pro_rumble(const uint8_t *data, uint16_t length)
+void hd_rumble_host_frame(const uint8_t data[8])
 {
-    assert(data && length == 8);
+    assert(data);
     memcpy(s_last_rumble, data, sizeof(s_last_rumble));
     s_rumble_reports++;
 }
-void report_rate_stats_record(bool sent)
-{ if (sent) s_rate_success++; else s_rate_failure++; }
-esp_err_t control_protocol_handle_line(const char *line, char *reply, int length)
-{
-    assert(line);
-    s_control_commands++;
-    if (length > 0) snprintf(reply, (size_t)length, "{\"ok\":true}");
-    return ESP_OK;
-}
+int64_t esp_timer_get_time(void) { return 1000000; }
 
-uint16_t usb_descriptors_current_vid(void) { return 0x057e; }
-uint16_t usb_descriptors_current_pid(void) { return 0x2009; }
-const char *usb_descriptors_current_product(void) { return "Switch Pro"; }
-const tusb_desc_device_t *usb_descriptors_current_device(void)
-{ static const tusb_desc_device_t descriptor = {0}; return &descriptor; }
-const uint8_t *usb_descriptors_current_configuration(void)
-{ static const uint8_t descriptor[] = {0}; return descriptor; }
-const char **usb_descriptors_current_strings(void)
-{ static const char *strings[] = {""}; return strings; }
-int usb_descriptors_current_string_count(void) { return 1; }
+const tusb_desc_device_t usb_descriptors_device = {0};
+const uint8_t usb_descriptors_configuration[] = {0};
+const char *usb_descriptors_strings[] = {""};
+const int usb_descriptors_string_count = 1;
 
 static usb_hid_diagnostics_t diagnostics(void)
 {
@@ -308,25 +289,25 @@ static void test_busy_reply_retry_and_priority(void)
     inject_spi(0x6086, 18, false);
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 0 && diagnostics().reply_pending == 2);
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
 
     s_endpoint_ready[0] = true;
     s_reject_next_submission = true; /* Race: ready queried, submit fails. */
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 0 && diagnostics().reply_pending == 2);
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 1 && s_transfers[0].report[15] == 0x3d);
     assert(diagnostics().reply_pending == 2); /* Pending until completion. */
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     finish_last_transfer();
     assert(diagnostics().reply_pending == 1);
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 2 && s_transfers[1].report[15] == 0x86);
     finish_last_transfer();
     assert(!usb_hid_device_service_replies());
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     assert(s_transfer_count == 3 && s_transfers[2].report[0] == 0x30);
     finish_last_transfer();
     usb_hid_diagnostics_t after = diagnostics();
@@ -344,13 +325,11 @@ static void test_input_gate_and_submission_accounting(void)
     assert(usb_hid_device_service_replies());
     finish_last_transfer();
     usb_hid_diagnostics_t before = diagnostics();
-    unsigned success_before = s_rate_success;
     assert(!before.input_enabled);
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_NOT_SUPPORTED);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_NOT_SUPPORTED);
     usb_hid_diagnostics_t blocked = diagnostics();
     assert(blocked.input_blocked == before.input_blocked + 1);
     assert(blocked.input_submitted == before.input_submitted);
-    assert(s_rate_success == success_before);
     assert(s_transfer_count == 1);
 
     inject_proprietary(0x04);
@@ -358,13 +337,10 @@ static void test_input_gate_and_submission_accounting(void)
     inject_proprietary(0x04);
     assert(diagnostics().input_enabled);
     s_reject_next_submission = true;
-    unsigned failure_before = s_rate_failure;
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_FAIL);
-    assert(s_rate_failure == failure_before + 1);
+    assert(usb_hid_device_send_input(input) == ESP_FAIL);
     assert(diagnostics().input_submitted == before.input_submitted);
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     finish_last_transfer();
-    assert(s_rate_success == success_before + 1);
 }
 
 static void test_session_reset_discards_queued_and_pending_replies(void)
@@ -409,9 +385,9 @@ static void test_transfer_completion_axes_and_suspend(void)
     usb_hid_diagnostics_t before = diagnostics();
     tud_suspend_cb(false);
     assert(!usb_hid_device_ready());
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     tud_resume_cb();
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     assert(diagnostics().input_completed == before.input_completed);
     finish_last_transfer();
     usb_hid_diagnostics_t after = diagnostics();
@@ -429,12 +405,12 @@ static void test_endpoint_ready_before_callback_and_private_report_copy(void)
     input[6] = 0x00; input[7] = 0xf0; input[8] = 0xff;
     input[9] = 0xff; input[10] = 0x0f; input[11] = 0x80;
     usb_hid_diagnostics_t before = diagnostics();
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     /* TinyUSB clears endpoint busy before invoking complete; the other core
      * must not submit another report while that callback is outstanding. */
     s_endpoint_ready[0] = true;
     assert(!usb_hid_device_ready());
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     inject_spi(0x603d, 18, true);
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 1);
@@ -467,7 +443,7 @@ static void test_async_reply_failure_retries_same_reply(void)
     s_endpoint_ready[0] = true;
     assert(usb_hid_device_service_replies());
     assert(s_transfer_count == 1); /* No duplicate while awaiting completion. */
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_ERR_INVALID_STATE);
+    assert(usb_hid_device_send_input(input) == ESP_ERR_INVALID_STATE);
     uint8_t overwritten[SWITCH_LEGACY_REPORT_SIZE] = {0x30};
     tud_hid_report_failed_cb(0, HID_REPORT_TYPE_INPUT, overwritten, 0);
     assert(diagnostics().reply_pending == 2);
@@ -538,7 +514,7 @@ static void test_async_input_failure_does_not_retry_obsolete_state(void)
     uint8_t input[SWITCH_LEGACY_REPORT_SIZE];
     hid_report_make_switch_legacy_neutral(input);
     usb_hid_diagnostics_t before = diagnostics();
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     s_endpoint_ready[0] = true;
     tud_hid_report_failed_cb(0, HID_REPORT_TYPE_INPUT, s_transfers[0].report, 0);
     assert(diagnostics().input_failed == before.input_failed + 1);
@@ -546,7 +522,7 @@ static void test_async_input_failure_does_not_retry_obsolete_state(void)
     assert(!usb_hid_device_service_replies());
     assert(s_transfer_count == 1);
     input[6] = 0xff; input[7] = 0x0f; input[8] = 0;
-    assert(usb_hid_device_send_switch_pro_report(input) == ESP_OK);
+    assert(usb_hid_device_send_input(input) == ESP_OK);
     assert(s_transfer_count == 2 && s_transfers[1].report[6] == 0xff);
     finish_last_transfer();
 }
@@ -578,9 +554,9 @@ static void test_malformed_output_and_spi_lengths(void)
     assert(s_transfers[2].report[13] == 0);
     finish_last_transfer();
     assert(submit_spi(0x603d, 44, true)[0] == 0xff);
-    assert(usb_hid_device_send_switch_pro_report(NULL) == ESP_ERR_INVALID_ARG);
+    assert(usb_hid_device_send_input(NULL) == ESP_ERR_INVALID_ARG);
     uint8_t invalid[SWITCH_LEGACY_REPORT_SIZE] = {0x21};
-    assert(usb_hid_device_send_switch_pro_report(invalid) == ESP_ERR_INVALID_ARG);
+    assert(usb_hid_device_send_input(invalid) == ESP_ERR_INVALID_ARG);
 }
 
 static void test_get_report_buffer_bounds(void)
@@ -596,34 +572,11 @@ static void test_get_report_buffer_bounds(void)
         assert(written <= size);
         assert(guarded[0] == 0xa5 && guarded[size + 1] == 0xa5);
         memset(guarded, 0xa5, sizeof(guarded));
-        written = tud_hid_get_report_cb(0, MANAGER_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
+        written = tud_hid_get_report_cb(0, 0x7f, HID_REPORT_TYPE_FEATURE,
                                        guarded + 1, size);
         assert(written <= size);
         assert(guarded[0] == 0xa5 && guarded[size + 1] == 0xa5);
     }
-}
-
-static void test_feature_command_framing_and_session_reset(void)
-{
-    fresh_session();
-    const uint8_t embedded[] = "Y7HID1status\0reboot";
-    unsigned before = s_control_commands;
-    tud_hid_set_report_cb(0, MANAGER_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
-                          embedded, sizeof(embedded));
-    assert(s_control_commands == before);
-    uint8_t response[64];
-    assert(tud_hid_get_report_cb(0, MANAGER_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
-                                response, sizeof(response)) == sizeof(response));
-    assert(response[6] != 0);
-    fresh_session();
-    tud_hid_get_report_cb(0, MANAGER_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
-                          response, sizeof(response));
-    assert(response[6] == 0 && response[7] == 0); /* No old session's response. */
-
-    const uint8_t padded[] = "Y7HID1status\0\0\0";
-    tud_hid_set_report_cb(0, MANAGER_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
-                          padded, sizeof(padded));
-    assert(s_control_commands == before + 1);
 }
 
 static void test_rumble_in_subcommand_report(void)
@@ -655,7 +608,6 @@ int main(void)
     test_async_input_failure_does_not_retry_obsolete_state();
     test_malformed_output_and_spi_lengths();
     test_get_report_buffer_bounds();
-    test_feature_command_framing_and_session_reset();
     test_rumble_in_subcommand_report();
     puts("USB HID transport regression tests passed");
     return 0;

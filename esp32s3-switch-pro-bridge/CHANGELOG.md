@@ -1,5 +1,43 @@
 # Changelog
 
+## 5.10.1 — 2026-12-27
+
+- Play dull effects from macOS at 60 Hz. The macOS driver sends 175 Hz for dull and 186 Hz for sharp
+  effects, which feel the same. Pitch and strength were chosen by the owner on hardware.
+
+## 5.10.0 — 2026-12-27
+
+The owner confirmed on hardware that both motors play and that strength ramps are smooth.
+
+HD rumble:
+
+- Convert pitch between the two controllers' formats. The raw Switch Pro codes were sent unchanged,
+  so 160 Hz / 320 Hz effects played at about 16 Hz / 63 Hz.
+- Convert loudness with the documented amplitude curves. The low band never reached zero (25 %
+  instead) and stopped at 45 %.
+- Play three 5 ms steps per packet and give every host change its own step, so short taps stay short.
+- Limit both bands of a motor together, keeping their balance.
+- Add `rumble strength <10..200>`, and a self test that plays each motor and band in turn.
+
+Cleanup, about half the previous source size, with identical input reports:
+
+- Remove the unused probes, statistics and motion parsing, the Switch 2 bulk emulation and the
+  Manager control channel (USB vendor interface, HID feature report, `docs/manager_control_protocol.md`).
+- Remove the `raw debug`, `start` and `stop` console commands.
+
+## 5.9.16 — 2026-12-27
+
+Targets uneven input during longer play sessions. The owner reports that the stutter is gone after
+a first short test.
+
+- Forward each BLE report to USB as it arrives, instead of sampling it with an unrelated 16 ms timer.
+- Send rumble without holding the lock that input parsing needs, and drop rumble packets instead of
+  queueing stale ones when the BLE buffers back up.
+- Send one stop burst when rumble ends, rather than repeating it for every neutral host frame.
+- Move per-report logs to debug level, because UART output blocks the USB and rumble tasks.
+- Restart the BLE link when setup takes over 15 s or established input is silent for over 5 s.
+- Keep auto reconnect working after `ble disconnect` / `ble forget` is used while disconnected.
+
 ## 5.9.15 — 2026-10-10
 
 Includes the 5.9.14 macOS analog-stick calibration fix and the release review hardening:

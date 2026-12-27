@@ -1,8 +1,7 @@
 #pragma once
 
-#include <stdint.h>
 #include "hid_report.h"
-#include "internal_gamepad_state.h"
+#include "switch2_state.h"
 
-void report_mapper_internal_to_switch_legacy_report(const internal_gamepad_state_t *state,
-                                                    uint8_t report[SWITCH_LEGACY_REPORT_SIZE]);
+/* Build Switch Pro input report 0x30. GL, GR and C have no Switch Pro equivalent. */
+void report_mapper_build(const switch2_state_t *state, uint8_t report[SWITCH_LEGACY_REPORT_SIZE]);

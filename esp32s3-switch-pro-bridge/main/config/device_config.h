@@ -5,24 +5,17 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-typedef enum {
-    HID_TEST_AUTO_A = 0,
-    HID_TEST_NEUTRAL = 1,
-    HID_TEST_A_HELD = 2
-} hid_test_mode_t;
-
+/* Settings live in NVS. A save changes the running value only after the commit
+ * succeeded, so memory and flash never disagree. */
 void device_config_init(void);
-bool device_config_bridge_running(void);
-void device_config_set_bridge_running(bool running);
-hid_test_mode_t device_config_get_hid_test_mode(void);
-void device_config_set_hid_test_mode(hid_test_mode_t mode);
-const char *hid_test_mode_to_string(hid_test_mode_t mode);
+const char *device_config_get_version(void);
+
 uint16_t device_config_get_report_rate_hz(void);
-void device_config_set_report_rate_hz(uint16_t rate_hz);
 esp_err_t device_config_save_report_rate_hz(uint16_t rate_hz);
+uint16_t device_config_get_rumble_percent(void);
+esp_err_t device_config_save_rumble_percent(uint16_t percent);
 bool device_config_get_ble_autoconnect(void);
 esp_err_t device_config_save_ble_autoconnect(bool enabled);
 /* Copies a synchronized snapshot, always terminating a nonempty output buffer. */
 void device_config_copy_ble_target(char *out, size_t capacity);
 esp_err_t device_config_save_ble_target(const char *target);
-const char *device_config_get_version(void);

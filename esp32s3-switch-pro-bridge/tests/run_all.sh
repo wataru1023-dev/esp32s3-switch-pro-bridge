@@ -11,9 +11,13 @@ cd "$test_repo_dir"
     -o "$test_binary"
 "$test_binary"
 
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic ${TEST_CFLAGS:-} \
+    -I main/ble tests/test_link_watch.c -o "$test_binary"
+"$test_binary"
+
 # Each runner compiles the actual firmware sources with host platform stubs.
 sh tests/run_usb_hid_transport.sh
 for test_runner in tests/run_device_config.sh tests/run_ble_input.sh \
-                   tests/run_usb_vendor.sh tests/run_control_protocol.sh; do
+                   tests/run_hd_rumble.sh tests/run_control_protocol.sh; do
     sh "$test_runner"
 done

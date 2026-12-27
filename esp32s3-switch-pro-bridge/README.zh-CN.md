@@ -10,10 +10,10 @@
 ## 特性
 
 - macOS 原生识别为「Nintendo Switch Pro Controller」
-- 全部按键 + 摇杆透传
+- 按键 + 摇杆透传（体感和 GL、GR、C 键不转发）
 - 任天堂 HD 震动透传（频率 + 振幅）
 - BLE 自动重连
-- 可调 USB 上报率（默认 66Hz，与真机一致）
+- 收到输入立即转发；可调 USB 补发频率（默认 66 Hz）
 
 ## 硬件
 
@@ -62,17 +62,17 @@ Release 固件采用相同的 N16R8 配置，压缩包内包含 `flash_args` 与
 | `status` | 查看连接与上报状态 |
 | `debug on` / `debug off` | 开启 / 关闭详细日志，包含 USB 诊断 |
 | `axis debug on 32` / `axis debug off` | 开启摇杆采样日志 / 关闭 |
-| `raw debug on 32` / `raw debug off` | 开启 BLE 报文及 IMU 采样日志 / 关闭 |
 | `ble scan` | 扫描 Pro2 |
 | `ble connect <addr>` | 连接指定地址 |
 | `ble forget` | 清除已保存的 BLE 目标 |
-| `rate <hz>` | 设置 USB 上报率（20–1000） |
+| `rate <hz>` | 没有新输入时的 USB 补发频率（20–1000）；新输入到达后立即转发 |
 | `rumble` | 震动自检 |
+| `rumble strength <百分比>` | 设置并保存震动强度（10–200，默认 100） |
 | `reboot` | 重启 |
 
 这些命令输入固件的串口控制台，不能在 shell 中执行。发布版默认关闭连续摇杆与 USB 诊断输出。原生 USB 兼做烧录口的开发板，在切换为 HID 后串口可能消失；监视器的重连提示本身不能说明固件故障。
 
-项目作者已实机确认 5.9.14 的按键和摇杆工作正常。5.9.15 增加本次审查修复，变更与实机状态见[发布说明](docs/release-v5.9.15.md)，验证范围见[审查记录](docs/release-audit-v5.9.15.md)。
+项目作者在 macOS 上实机使用 5.10.1，目前没有发现问题；长时间游玩、睡眠唤醒和 Windows 尚未验证。变更见[更新记录](CHANGELOG.md)。
 
 ## 许可证
 

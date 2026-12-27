@@ -2,22 +2,19 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "esp_err.h"
-#include "esp_log.h"
-#include "esp_timer.h"
-#include "nvs_flash.h"
 #include "app_log.h"
 #include "ble_central.h"
 #include "control_protocol.h"
 #include "device_config.h"
-#include "hid_report.h"
-#include "internal_gamepad_state.h"
+#include "esp_err.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "hd_rumble.h"
+#include "nvs_flash.h"
 #include "report_mapper.h"
-#include "report_rate_stats.h"
-#include "switch2_state.h"
 #include "switch2_gatt.h"
+#include "switch2_state.h"
 #include "usb_hid_device.h"
 
 static const char *TAG = "app";
@@ -25,39 +22,7 @@ static const char *TAG = "app";
 #define BLE_LIVE_STALE_US 1000000LL
 #define CONTROL_LINE_MAX 192
 
-static uint32_t s_usb_axis_debug_seen;
-
-static uint32_t report_delay_ms(void)
-{
-    uint16_t rate_hz = device_config_get_report_rate_hz();
-    uint32_t delay_ms = (1000u + rate_hz - 1u) / rate_hz;
-    return delay_ms == 0 ? 1 : delay_ms;
-}
-
-static esp_err_t send_usb_state_report(const switch2_state_t *state)
-{
-    internal_gamepad_state_t internal;
-    switch2_state_to_internal(state, &internal);
-
-    uint8_t report[SWITCH_LEGACY_REPORT_SIZE];
-    report_mapper_internal_to_switch_legacy_report(&internal, report);
-
-    uint32_t every = 32;
-    if (switch2_gatt_get_axis_debug(&every)) {
-        s_usb_axis_debug_seen++;
-        if (every <= 1 || (s_usb_axis_debug_seen % every) == 0) {
-            APP_LOGI(TAG,
-                     "USB_AXIS_DEBUG sample=%lu state=[%u,%u,%u,%u] report=[%02x %02x %02x %02x %02x %02x]",
-                     (unsigned long)s_usb_axis_debug_seen,
-                     (unsigned)state->lx,
-                     (unsigned)state->ly,
-                     (unsigned)state->rx,
-                     (unsigned)state->ry,
-                     report[6], report[7], report[8], report[9], report[10], report[11]);
-        }
-    }
-    return usb_hid_device_send_switch_pro_report(report);
-}
+static TaskHandle_t s_report_task;
 
 static void control_task(void *arg)
 {
@@ -66,7 +31,7 @@ static void control_task(void *arg)
     uint8_t rx[64];
     size_t line_len = 0;
     bool overflow = false;
-    static char reply[16384];
+    static char reply[2048];
 
     while (true) {
         int rx_len = read(STDIN_FILENO, rx, sizeof(rx));
@@ -108,70 +73,67 @@ static void control_task(void *arg)
     }
 }
 
+static void on_ble_input(void)
+{
+    if (s_report_task) {
+        xTaskNotifyGive(s_report_task);
+    }
+}
+
+static void log_diagnostics(const switch2_state_t *state, int64_t live_age_us)
+{
+    usb_hid_diagnostics_t usb;
+    usb_hid_device_get_diagnostics(&usb);
+    APP_LOGI(TAG,
+             "USB_DIAG mounted=%u suspended=%u ready=%u enabled=%u age_ms=%lld axes=[%u,%u,%u,%u] "
+             "tx=%lu done=%lu fail=%lu blocked=%lu reply=[q:%lu tx:%lu done:%lu fail:%lu pending:%u full:%lu] "
+             "last_done=0x%02x usb_axes=[%u,%u,%u,%u]",
+             usb.mounted, usb.suspended, usb.endpoint_ready, usb.input_enabled,
+             live_age_us == INT64_MAX ? -1LL : (long long)(live_age_us / 1000),
+             state->lx, state->ly, state->rx, state->ry,
+             (unsigned long)usb.input_submitted, (unsigned long)usb.input_completed,
+             (unsigned long)usb.input_failed, (unsigned long)usb.input_blocked,
+             (unsigned long)usb.replies_queued, (unsigned long)usb.replies_submitted,
+             (unsigned long)usb.replies_completed, (unsigned long)usb.replies_failed,
+             usb.reply_pending, (unsigned long)usb.reply_queue_full,
+             usb.last_completed_report_id,
+             usb.last_completed_axes[0], usb.last_completed_axes[1],
+             usb.last_completed_axes[2], usb.last_completed_axes[3]);
+}
+
+/* The only task that submits USB reports: host replies first, then input. */
 static void hid_report_task(void *arg)
 {
     (void)arg;
     int64_t next_log_us = 0;
-    uint32_t loop_count = 0;
-    uint32_t not_ready_count = 0;
 
     while (true) {
-        int64_t now_us = esp_timer_get_time();
-        uint32_t delay_ms = report_delay_ms();
         switch2_state_t state;
-        uint32_t live_updates = 0;
-        int64_t live_age_us = 0;
-
-        loop_count++;
-        bool bridge_running = device_config_bridge_running();
-        bool live_valid = switch2_state_get_live(&state, &live_updates, &live_age_us);
-        bool live_fresh = live_valid && live_age_us <= BLE_LIVE_STALE_US;
-        if (!bridge_running || !live_fresh) {
-            switch2_state_reset(&state);
+        int64_t live_age_us;
+        if (!switch2_state_get_live(&state, NULL, &live_age_us) || live_age_us > BLE_LIVE_STALE_US) {
+            switch2_state_reset(&state); /* Release everything when input stops. */
         }
 
-        /* One task owns IN submission; queued host replies always go first. */
-        bool servicing_reply = usb_hid_device_service_replies();
-        bool usb_ready = usb_hid_device_ready();
-        if (!servicing_reply && usb_ready) {
-            (void)send_usb_state_report(&state);
-        } else if (!usb_ready) {
-            not_ready_count++;
+        bool sent = false;
+        if (!usb_hid_device_service_replies() && usb_hid_device_ready()) {
+            uint8_t report[SWITCH_LEGACY_REPORT_SIZE];
+            report_mapper_build(&state, report);
+            (void)usb_hid_device_send_input(report);
+            sent = true;
         }
 
-        /* Print even without enumeration or endpoint readiness. Completion
-         * counters confirm host USB transfers, rather than just attempted sends. */
-        if (now_us >= next_log_us &&
-            (app_log_debug_enabled() || switch2_gatt_get_axis_debug(NULL))) {
-            usb_hid_diagnostics_t usb;
-            usb_hid_device_get_diagnostics(&usb);
-            APP_LOGI(TAG,
-                     "USB_DIAG_V2 mounted=%u suspended=%u ready=%u enabled=%u bridge=%u live=%u age_ms=%lld loops=%lu not_ready=%lu "
-                     "axes=[%u,%u,%u,%u] tx=%lu done=%lu fail=%lu blocked=%lu "
-                     "reply=[q:%lu tx:%lu done:%lu fail:%lu pending:%u full:%lu] host_out=%lu last_out=0x%02x "
-                     "last_done=0x%02x usb_axes=[%u,%u,%u,%u]",
-                     (unsigned)usb.mounted, (unsigned)usb.suspended,
-                     (unsigned)usb.endpoint_ready, (unsigned)usb.input_enabled,
-                     (unsigned)bridge_running, (unsigned)live_fresh,
-                     live_valid ? (long long)(live_age_us / 1000) : -1LL,
-                     (unsigned long)loop_count, (unsigned long)not_ready_count,
-                     (unsigned)state.lx, (unsigned)state.ly, (unsigned)state.rx, (unsigned)state.ry,
-                     (unsigned long)usb.input_submitted, (unsigned long)usb.input_completed,
-                     (unsigned long)usb.input_failed, (unsigned long)usb.input_blocked,
-                     (unsigned long)usb.replies_queued, (unsigned long)usb.replies_submitted,
-                     (unsigned long)usb.replies_completed, (unsigned long)usb.replies_failed,
-                     (unsigned)usb.reply_pending,
-                     (unsigned long)usb.reply_queue_full,
-                     (unsigned long)usb_hid_device_out_count(),
-                     usb_hid_device_last_out_effective_report_id(), usb.last_completed_report_id,
-                     (unsigned)usb.last_completed_axes[0], (unsigned)usb.last_completed_axes[1],
-                     (unsigned)usb.last_completed_axes[2], (unsigned)usb.last_completed_axes[3]);
-        }
-        if (now_us >= next_log_us) {
-            next_log_us = now_us + 1000000LL;
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= next_log_us && (app_log_debug_enabled() || switch2_gatt_axis_debug_enabled())) {
+            next_log_us = now_us + 1000000;
+            log_diagnostics(&state, live_age_us);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+        /* Forward each BLE report as it arrives; the configured rate only paces
+         * repeats while no new input comes in. If the endpoint was still busy,
+         * retry on the next tick instead of holding fresh input back. */
+        uint32_t rate_hz = device_config_get_report_rate_hz();
+        bool retry = !sent && usb_hid_device_active();
+        (void)ulTaskNotifyTake(pdTRUE, retry ? 1 : pdMS_TO_TICKS((1000 + rate_hz - 1) / rate_hz));
     }
 }
 
@@ -190,15 +152,13 @@ void app_main(void)
     ESP_ERROR_CHECK(nvs_err);
 
     device_config_init();
-    switch2_state_init();
-    report_rate_stats_init();
-
+    ESP_ERROR_CHECK(hd_rumble_init());
     ESP_ERROR_CHECK(usb_hid_device_init());
-    control_protocol_init();
+    ble_central_set_input_callback(on_ble_input);
     ble_central_init();
 
     if (xTaskCreate(control_task, "control_task", 6144, NULL, 6, NULL) != pdPASS ||
-        xTaskCreate(hid_report_task, "hid_report_task", 4096, NULL, 5, NULL) != pdPASS) {
+        xTaskCreate(hid_report_task, "hid_report_task", 4096, NULL, 5, &s_report_task) != pdPASS) {
         APP_LOGE(TAG, "failed to create bridge tasks");
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
     }

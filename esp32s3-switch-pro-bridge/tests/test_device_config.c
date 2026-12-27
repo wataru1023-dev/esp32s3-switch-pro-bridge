@@ -10,7 +10,7 @@
 #include <string.h>
 
 static pthread_mutex_t s_save_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint16_t s_disk_rate = 66, s_pending_rate;
+static uint16_t s_disk_rate = 66, s_pending_rate, s_disk_rumble, s_pending_rumble;
 static uint8_t s_disk_auto = 1, s_pending_auto;
 static char s_disk_target[40], s_pending_target[40];
 static bool s_target_exists, s_pending_target_exists;
@@ -43,6 +43,7 @@ esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
     }
     *handle = (unsigned)mode + 1;
     s_pending_rate = s_disk_rate;
+    s_pending_rumble = s_disk_rumble;
     s_pending_auto = s_disk_auto;
     memcpy(s_pending_target, s_disk_target, sizeof(s_disk_target));
     s_pending_target_exists = s_target_exists;
@@ -50,7 +51,12 @@ esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
 }
 esp_err_t nvs_get_u16(nvs_handle_t handle, const char *key, uint16_t *value)
 {
-    assert(handle == 1 && strcmp(key, "rate_hz") == 0);
+    assert(handle == 1);
+    if (strcmp(key, "rumble_pct") == 0) {
+        *value = s_disk_rumble;
+        return s_disk_rumble ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
+    }
+    assert(strcmp(key, "rate_hz") == 0);
     *value = s_disk_rate;
     return ESP_OK;
 }
@@ -77,9 +83,10 @@ esp_err_t nvs_get_str(nvs_handle_t handle, const char *key, char *out, size_t *l
 }
 esp_err_t nvs_set_u16(nvs_handle_t handle, const char *key, uint16_t value)
 {
-    assert(handle == 2 && strcmp(key, "rate_hz") == 0);
+    bool rumble = strcmp(key, "rumble_pct") == 0;
+    assert(handle == 2 && (rumble || strcmp(key, "rate_hz") == 0));
     if (s_set_error == ESP_OK) {
-        s_pending_rate = value;
+        *(rumble ? &s_pending_rumble : &s_pending_rate) = value;
     }
     return s_set_error;
 }
@@ -119,6 +126,7 @@ esp_err_t nvs_commit(nvs_handle_t handle)
     assert(handle == 2);
     if (s_commit_error == ESP_OK) {
         s_disk_rate = s_pending_rate;
+        s_disk_rumble = s_pending_rumble;
         s_disk_auto = s_pending_auto;
         memcpy(s_disk_target, s_pending_target, sizeof(s_disk_target));
         s_target_exists = s_pending_target_exists;
@@ -137,10 +145,9 @@ static void assert_target(const char *expected)
 static void test_defaults_and_save_failures(void)
 {
     device_config_init();
-    assert(device_config_bridge_running());
-    assert(device_config_get_hid_test_mode() == HID_TEST_NEUTRAL);
     assert(device_config_get_report_rate_hz() == 66);
     assert(device_config_get_ble_autoconnect());
+    assert(device_config_get_rumble_percent() == 100);
     assert_target("");
     assert(strcmp(device_config_get_version(), "test-build-version") == 0);
 
@@ -149,6 +156,8 @@ static void test_defaults_and_save_failures(void)
     assert(device_config_save_report_rate_hz(5000) == ESP_OK);
     assert(device_config_get_report_rate_hz() == 1000 && s_disk_rate == 1000);
     assert(device_config_save_report_rate_hz(120) == ESP_OK);
+    assert(device_config_save_rumble_percent(5) == ESP_OK && s_disk_rumble == 10);
+    assert(device_config_save_rumble_percent(140) == ESP_OK);
     assert(device_config_save_ble_autoconnect(false) == ESP_OK);
     assert(device_config_save_ble_target("12:34:56:78:9a:bc") == ESP_OK);
     const esp_err_t failures[] = {ESP_FAIL, ESP_ERR_NO_MEM};
@@ -159,6 +168,8 @@ static void test_defaults_and_save_failures(void)
             s_commit_error = stage == 2 ? failures[i] : ESP_OK;
             assert(device_config_save_report_rate_hz(240) == failures[i]);
             assert(device_config_get_report_rate_hz() == 120);
+            assert(device_config_save_rumble_percent(50) == failures[i]);
+            assert(device_config_get_rumble_percent() == 140);
             assert(device_config_save_ble_autoconnect(true) == failures[i]);
             assert(!device_config_get_ble_autoconnect());
             assert(device_config_save_ble_target("ff:ff:ff:ff:ff:ff") == failures[i]);
@@ -225,10 +236,6 @@ static void *target_reader(void *argument)
         uint16_t rate = device_config_get_report_rate_hz();
         assert(rate == 66 || rate == 120);
         (void)device_config_get_ble_autoconnect();
-        device_config_set_bridge_running(false);
-        assert(!device_config_bridge_running());
-        device_config_set_hid_test_mode(HID_TEST_A_HELD);
-        assert(device_config_get_hid_test_mode() == HID_TEST_A_HELD);
     }
     return NULL;
 }

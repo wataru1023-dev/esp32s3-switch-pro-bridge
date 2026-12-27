@@ -10,11 +10,10 @@
 #include "app_log.h"
 #include "ble_central.h"
 #include "device_config.h"
-#include "report_rate_stats.h"
+#include "hd_rumble.h"
 #include "switch2_state.h"
 #include "switch2_gatt.h"
 #include "usb_hid_device.h"
-#include "usb_switch2_vendor.h"
 #include "control_protocol.h"
 
 static bool json_escape(const char *src, char *dst, size_t capacity)
@@ -89,7 +88,7 @@ static int copy_trimmed_arg(const char *src, char *dst, size_t dst_len)
     return n > 0 ? 1 : 0;
 }
 
-static bool parse_interval(const char *src, uint32_t *out)
+static bool parse_positive(const char *src, uint32_t *out)
 {
     while (isspace((unsigned char)*src)) src++;
     if (!isdigit((unsigned char)*src)) return false;
@@ -110,45 +109,40 @@ static bool command_succeeded(esp_err_t err, char *reply, int reply_len, const c
     return false;
 }
 
-void control_protocol_init(void)
-{
-}
-
 static void handle_status(char *reply, int reply_len)
 {
-    uint32_t live_updates = 0;
-    int64_t live_age_us = 0;
-    bool live_valid = switch2_state_get_live(NULL, &live_updates, &live_age_us);
-    switch2_live_stats_t live_stats;
-    switch2_state_get_live_stats(&live_stats);
-    report_rate_stats_snapshot_t report_stats;
-    report_rate_stats_get(&report_stats);
+    uint32_t updates = 0;
+    int64_t age_us = 0;
+    bool live = switch2_state_get_live(NULL, &updates, &age_us);
+    uint32_t input_millihz = switch2_state_live_millihz();
+    usb_hid_diagnostics_t usb;
+    usb_hid_device_get_diagnostics(&usb);
     char target[40], escaped_target[6 * sizeof(target)];
     device_config_copy_ble_target(target, sizeof(target));
     json_escape(target[0] ? target : "<scan>", escaped_target, sizeof(escaped_target));
 
     char extra[1024];
-    snprintf(extra,
-             sizeof(extra),
+    snprintf(extra, sizeof(extra),
              "\"usb\":\"%s\",\"ble\":\"%s\",\"ble_auto\":\"%s\",\"ble_target\":\"%s\","
              "\"rate_hz\":%u,\"report_sent\":%lu,\"report_failed\":%lu,\"report_actual_hz\":%lu.%03lu,"
              "\"live\":\"%s\",\"live_updates\":%lu,\"live_age_ms\":%lld,\"ble_input_hz\":%lu.%03lu,"
-             "\"rumble\":\"%s\",\"version\":\"%s\"",
+             "\"rumble\":\"%s\",\"rumble_percent\":%u,\"version\":\"%s\"",
              usb_hid_device_state_string(),
              ble_central_state_string(),
              device_config_get_ble_autoconnect() ? "on" : "off",
              escaped_target,
              (unsigned)device_config_get_report_rate_hz(),
-             (unsigned long)report_stats.sent_total,
-             (unsigned long)report_stats.failed_total,
-             (unsigned long)(report_stats.actual_millihz / 1000),
-             (unsigned long)(report_stats.actual_millihz % 1000),
-             live_valid ? "yes" : "no",
-             (unsigned long)live_updates,
-             live_valid ? (long long)(live_age_us / 1000) : -1LL,
-             (unsigned long)(live_stats.actual_millihz / 1000),
-             (unsigned long)(live_stats.actual_millihz % 1000),
-             usb_switch2_vendor_hd_rumble_active() ? "on" : "off",
+             (unsigned long)usb.input_completed,
+             (unsigned long)usb.input_failed,
+             (unsigned long)(usb.input_millihz / 1000),
+             (unsigned long)(usb.input_millihz % 1000),
+             live ? "yes" : "no",
+             (unsigned long)updates,
+             live ? (long long)(age_us / 1000) : -1LL,
+             (unsigned long)(input_millihz / 1000),
+             (unsigned long)(input_millihz % 1000),
+             hd_rumble_active() ? "on" : "off",
+             (unsigned)device_config_get_rumble_percent(),
              device_config_get_version());
     json_ok(reply, reply_len, "status", extra);
 }
@@ -172,7 +166,7 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
 
     if (strcmp(cmd, "help") == 0) {
         json_ok(reply, reply_len, "help",
-                "\"commands\":\"status,debug on|off,axis debug on|off [every],raw debug on|off [every],ble scan,ble connect <addr|name>,ble reconnect,ble disconnect,ble forget,ble target <addr>,ble auto on|off,rate <hz>,start,stop,rumble,rumble stop,reboot\"");
+                "\"commands\":\"status,debug on|off,axis debug on|off [every],ble scan,ble connect <addr|name>,ble reconnect,ble disconnect,ble forget,ble target <addr>,ble auto on|off,rate <hz>,rumble,rumble stop,rumble strength <percent>,reboot\"");
     } else if (strcmp(cmd, "status") == 0) {
         handle_status(reply, reply_len);
     } else if (strcmp(cmd, "debug on") == 0) {
@@ -188,7 +182,7 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
                (cmd[13] == 0 || isspace((unsigned char)cmd[13]))) {
         uint32_t every = 32;
         if (cmd[13] != 0) {
-            if (!parse_interval(cmd + 14, &every)) {
+            if (!parse_positive(cmd + 14, &every)) {
                 json_error(reply, reply_len, "axis debug", "invalid interval");
                 return response_result(reply);
             }
@@ -197,22 +191,6 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
         char extra[64];
         snprintf(extra, sizeof(extra), "\"axis_debug\":\"on\",\"every\":%lu", (unsigned long)every);
         json_ok(reply, reply_len, "axis debug", extra);
-    } else if (strcmp(cmd, "raw debug off") == 0) {
-        ble_central_set_imu_debug(false, 32);
-        json_ok(reply, reply_len, "raw debug", "\"raw_debug\":\"off\"");
-    } else if (strncmp(cmd, "raw debug on", 12) == 0 &&
-               (cmd[12] == 0 || isspace((unsigned char)cmd[12]))) {
-        uint32_t every = 32;
-        if (cmd[12] != 0) {
-            if (!parse_interval(cmd + 13, &every)) {
-                json_error(reply, reply_len, "raw debug", "invalid interval");
-                return response_result(reply);
-            }
-        }
-        ble_central_set_imu_debug(true, every);
-        char extra[64];
-        snprintf(extra, sizeof(extra), "\"raw_debug\":\"on\",\"every\":%lu", (unsigned long)every);
-        json_ok(reply, reply_len, "raw debug", extra);
     } else if (strcmp(cmd, "ble scan") == 0) {
         if (command_succeeded(ble_central_start_scan(), reply, reply_len, "ble scan")) {
             json_ok(reply, reply_len, "ble scan", "\"ble\":\"scanning\"");
@@ -269,18 +247,21 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
             snprintf(extra, sizeof(extra), "\"rate_hz\":%u", (unsigned)device_config_get_report_rate_hz());
             json_ok(reply, reply_len, "rate", extra);
         }
-    } else if (strcmp(cmd, "start") == 0) {
-        device_config_set_bridge_running(true);
-        json_ok(reply, reply_len, "start", "\"hid\":\"running\"");
-    } else if (strcmp(cmd, "stop") == 0) {
-        device_config_set_bridge_running(false);
-        json_ok(reply, reply_len, "stop", "\"hid\":\"stopped\"");
     } else if (strcmp(cmd, "rumble") == 0) {
-        usb_switch2_vendor_start_hd_rumble_self_test();
+        hd_rumble_self_test();
         json_ok(reply, reply_len, "rumble", "\"rumble\":\"self-test\"");
     } else if (strcmp(cmd, "rumble stop") == 0) {
-        usb_switch2_vendor_stop_hd_rumble();
+        hd_rumble_stop();
         json_ok(reply, reply_len, "rumble stop", "\"rumble\":\"stopped\"");
+    } else if (strncmp(cmd, "rumble strength ", 16) == 0) {
+        uint32_t percent;
+        if (!parse_positive(cmd + 16, &percent) || percent < 10 || percent > 200) {
+            json_error(reply, reply_len, "rumble strength", "invalid strength (10..200)");
+        } else if (command_succeeded(device_config_save_rumble_percent((uint16_t)percent), reply, reply_len, "rumble strength")) {
+            char extra[64];
+            snprintf(extra, sizeof(extra), "\"rumble_percent\":%u", (unsigned)device_config_get_rumble_percent());
+            json_ok(reply, reply_len, "rumble strength", extra);
+        }
     } else if (strcmp(cmd, "reboot") == 0) {
         json_ok(reply, reply_len, "reboot", "\"reboot\":true");
         esp_restart();

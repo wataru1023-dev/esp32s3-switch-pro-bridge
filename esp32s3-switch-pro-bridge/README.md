@@ -10,10 +10,10 @@ Preliminary tests also found it functional on Windows; the project is primarily 
 ## Features
 
 - Native macOS recognition as "Nintendo Switch Pro Controller"
-- Full button and analog-stick passthrough
+- Buttons and analog sticks passthrough (motion and the GL, GR and C buttons are not forwarded)
 - Nintendo HD Rumble passthrough (frequency + amplitude)
 - Automatic BLE reconnect
-- Adjustable USB report rate (default 66 Hz, matching the real controller)
+- Input forwarded as it arrives; adjustable USB repeat rate (default 66 Hz)
 
 ## Hardware
 
@@ -62,17 +62,17 @@ Serial console commands (115200 baud):
 | `status` | Show connection and report status |
 | `debug on` / `debug off` | Enable / disable detailed logs, including USB diagnostics |
 | `axis debug on 32` / `axis debug off` | Enable sampled stick logs / disable them |
-| `raw debug on 32` / `raw debug off` | Enable sampled BLE packet / IMU logs / disable them |
 | `ble scan` | Scan for the Pro2 |
 | `ble connect <addr>` | Connect to a specific address |
 | `ble forget` | Clear the saved BLE target |
-| `rate <hz>` | Set the USB report rate (20–1000) |
+| `rate <hz>` | Set the USB repeat rate while no new input arrives (20–1000); new input is forwarded at once |
 | `rumble` | Run a rumble self-test |
+| `rumble strength <percent>` | Set and save the rumble strength (10–200, default 100) |
 | `reboot` | Reboot the board |
 
 These are firmware console commands, not shell commands. The default release logs avoid continuous axis and USB dumps. A board whose native USB port is also its programming port can disappear from the serial monitor when USB switches to HID; a monitor reconnect message does not by itself indicate a firmware fault.
 
-Version 5.9.14's button and stick operation was confirmed by the project owner on hardware. Version 5.9.15 adds the review fixes described in [release notes](docs/release-v5.9.15.md); its hardware status and build / regression evidence are recorded there and in the [audit notes](docs/release-audit-v5.9.15.md).
+The project owner uses 5.10.1 on macOS without problems so far; long sessions, sleep / wake and Windows are not verified for it. See the [changelog](CHANGELOG.md) for what changed.
 
 ## License
 

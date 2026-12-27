@@ -147,7 +147,7 @@ indicate a controller failure.
 的烧录串口与手柄口不同；串口断开导致 monitor 等待重连，不影响独立的手柄接口。
 
 Default logs are quiet. Debugging uses the UART0 console at 115200 baud:
-`debug on`, `axis debug on 32`, `raw debug on 32`; use corresponding `off` to stop.
+`debug on`, `axis debug on 32`; use corresponding `off` to stop.
 See RELEASE_NOTES.md for the changes and verification limits.
 """.encode()
     source_checksums = {name: sha256(data) for name, data in sorted(sources.items())}

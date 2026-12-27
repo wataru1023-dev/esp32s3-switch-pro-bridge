@@ -5,12 +5,12 @@
 #include <string.h>
 #include "control_protocol.h"
 #include "device_config.h"
-#include "report_rate_stats.h"
 #include "switch2_state.h"
+#include "usb_hid_device.h"
 
 static esp_err_t s_operation_result = ESP_OK;
 static unsigned s_mutations;
-static uint32_t s_axis_interval, s_raw_interval;
+static uint32_t s_axis_interval;
 static char s_target[40];
 static uint16_t s_rate = 66;
 static bool s_auto = true, s_live_valid;
@@ -21,8 +21,6 @@ void esp_restart(void) { s_mutations++; }
 void app_log_set_debug(bool enabled) { (void)enabled; s_mutations++; }
 void switch2_gatt_set_axis_debug(bool enabled, uint32_t every)
 { (void)enabled; s_axis_interval = every; s_mutations++; }
-void ble_central_set_imu_debug(bool enabled, uint32_t every)
-{ (void)enabled; s_raw_interval = every; s_mutations++; }
 esp_err_t ble_central_start_scan(void) { s_mutations++; return s_operation_result; }
 esp_err_t ble_central_reconnect_saved_or_scan(void) { s_mutations++; return s_operation_result; }
 esp_err_t ble_central_connect(const char *target)
@@ -31,15 +29,18 @@ void ble_central_disconnect(void) { s_mutations++; }
 void ble_central_start_auto_reconnect(void) { s_mutations++; }
 const char *ble_central_state_string(void) { return "idle"; }
 const char *usb_hid_device_state_string(void) { return "mounted"; }
-void usb_switch2_vendor_start_hd_rumble_self_test(void) { s_mutations++; }
-void usb_switch2_vendor_stop_hd_rumble(void) { s_mutations++; }
-bool usb_switch2_vendor_hd_rumble_active(void) { return false; }
+void hd_rumble_self_test(void) { s_mutations++; }
+void hd_rumble_stop(void) { s_mutations++; }
+bool hd_rumble_active(void) { return false; }
 bool device_config_get_ble_autoconnect(void) { return s_auto; }
 void device_config_copy_ble_target(char *out, size_t capacity)
 { snprintf(out, capacity, "%s", s_target); }
 uint16_t device_config_get_report_rate_hz(void) { return s_rate; }
 const char *device_config_get_version(void) { return "5.9.14"; }
-void device_config_set_bridge_running(bool enabled) { (void)enabled; s_mutations++; }
+static uint16_t s_rumble = 100;
+uint16_t device_config_get_rumble_percent(void) { return s_rumble; }
+esp_err_t device_config_save_rumble_percent(uint16_t percent)
+{ s_mutations++; if (s_operation_result == ESP_OK) s_rumble = percent; return s_operation_result; }
 esp_err_t device_config_save_report_rate_hz(uint16_t rate)
 { s_mutations++; if (s_operation_result == ESP_OK) s_rate = rate; return s_operation_result; }
 esp_err_t device_config_save_ble_autoconnect(bool enabled)
@@ -53,10 +54,9 @@ esp_err_t device_config_save_ble_target(const char *target)
 }
 bool switch2_state_get_live(switch2_state_t *out, uint32_t *updates, int64_t *age)
 { (void)out; *updates = 20; *age = INT64_MAX; return s_live_valid; }
-void switch2_state_get_live_stats(switch2_live_stats_t *out)
-{ memset(out, 0, sizeof(*out)); out->actual_millihz = 66500; }
-void report_rate_stats_get(report_rate_stats_snapshot_t *out)
-{ memset(out, 0, sizeof(*out)); out->actual_millihz = 65123; }
+uint32_t switch2_state_live_millihz(void) { return 66500; }
+void usb_hid_device_get_diagnostics(usb_hid_diagnostics_t *out)
+{ memset(out, 0, sizeof(*out)); out->input_millihz = 65123; }
 
 static char s_reply[3072];
 static void command(const char *text, bool ok)
@@ -68,15 +68,15 @@ static void command(const char *text, bool ok)
 static void test_numeric_and_length_validation(void)
 {
     const char *invalid[] = {"axis debug on -1", "axis debug on 0", "axis debug on 4294967296",
-                            "axis debug on 99999999999999999999999999", "raw debug on -2",
-                            "raw debug on +2", "rate 99999999999999999999999999", "rate 66xyz"};
+                            "axis debug on 99999999999999999999999999", "rumble strength 9",
+                            "rumble strength 201", "rumble strength -5", "rate 99999999999999999999999999", "rate 66xyz"};
     unsigned before = s_mutations;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) command(invalid[i], false);
     assert(s_mutations == before);
     command("axis debug on 4294967295", true);
     assert(s_axis_interval == UINT32_MAX);
-    command("raw debug on 10", true);
-    assert(s_raw_interval == 10);
+    command("rumble strength 150", true);
+    assert(s_rumble == 150 && strstr(s_reply, "\"rumble_percent\":150"));
     char long_command[150];
     memcpy(long_command, "rate 66", 7);
     memset(long_command + 7, ' ', sizeof(long_command) - 9);
@@ -103,7 +103,7 @@ static void test_json_escaping_and_status_units(void)
 static void test_failed_operations(void)
 {
     s_operation_result = ESP_ERR_INVALID_STATE;
-    const char *failed[] = {"rate 200", "ble target abc", "ble auto off", "ble auto on",
+    const char *failed[] = {"rate 200", "rumble strength 90", "ble target abc", "ble auto off", "ble auto on",
                            "ble forget", "ble scan", "ble connect", "ble connect abc"};
     for (size_t i = 0; i < sizeof(failed) / sizeof(failed[0]); ++i) {
         command(failed[i], false);
