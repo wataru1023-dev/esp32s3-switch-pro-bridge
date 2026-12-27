@@ -127,7 +127,7 @@ Exit the serial monitor first (Ctrl + ]). Activate ESP-IDF 5.3.3, change to this
 extracted firmware directory, and replace PORT with your actual flashing port:
 
 ```sh
-python -m esptool --chip esp32s3 --port PORT --baud 460800 --before default_reset --after hard_reset write_flash @flash_args
+python -m esptool --chip esp32s3 --port PORT --baud 230400 --before default_reset --after hard_reset write_flash @flash_args
 ```
 
 This writes the bootloader at 0x0, partition table at 0x8000 and app at 0x10000.
