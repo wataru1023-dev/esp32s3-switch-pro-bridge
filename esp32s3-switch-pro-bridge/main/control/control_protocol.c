@@ -126,7 +126,7 @@ static void handle_status(char *reply, int reply_len)
              "\"usb\":\"%s\",\"ble\":\"%s\",\"ble_auto\":\"%s\",\"ble_target\":\"%s\","
              "\"rate_hz\":%u,\"report_sent\":%lu,\"report_failed\":%lu,\"report_actual_hz\":%lu.%03lu,"
              "\"live\":\"%s\",\"live_updates\":%lu,\"live_age_ms\":%lld,\"ble_input_hz\":%lu.%03lu,"
-             "\"rumble\":\"%s\",\"rumble_percent\":%u,\"version\":\"%s\"",
+             "\"rumble\":\"%s\",\"rumble_percent\":%u,\"rumble_high_percent\":%u,\"version\":\"%s\"",
              usb_hid_device_state_string(),
              ble_central_state_string(),
              device_config_get_ble_autoconnect() ? "on" : "off",
@@ -143,6 +143,7 @@ static void handle_status(char *reply, int reply_len)
              (unsigned long)(input_millihz % 1000),
              hd_rumble_active() ? "on" : "off",
              (unsigned)device_config_get_rumble_percent(),
+             (unsigned)device_config_get_rumble_high_percent(),
              device_config_get_version());
     json_ok(reply, reply_len, "status", extra);
 }
@@ -166,7 +167,7 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
 
     if (strcmp(cmd, "help") == 0) {
         json_ok(reply, reply_len, "help",
-                "\"commands\":\"status,debug on|off,axis debug on|off [every],ble scan,ble connect <addr|name>,ble reconnect,ble disconnect,ble forget,ble target <addr>,ble auto on|off,rate <hz>,rumble,rumble stop,rumble strength <percent>,reboot\"");
+                "\"commands\":\"status,debug on|off,axis debug on|off [every],ble scan,ble connect <addr|name>,ble reconnect,ble disconnect,ble forget,ble target <addr>,ble auto on|off,rate <hz>,rumble,rumble stop,rumble strength <percent>,rumble high <percent>,reboot\"");
     } else if (strcmp(cmd, "status") == 0) {
         handle_status(reply, reply_len);
     } else if (strcmp(cmd, "debug on") == 0) {
@@ -261,6 +262,15 @@ esp_err_t control_protocol_handle_line(const char *line, char *reply, int reply_
             char extra[64];
             snprintf(extra, sizeof(extra), "\"rumble_percent\":%u", (unsigned)device_config_get_rumble_percent());
             json_ok(reply, reply_len, "rumble strength", extra);
+        }
+    } else if (strncmp(cmd, "rumble high ", 12) == 0) {
+        uint32_t percent;
+        if (!parse_positive(cmd + 12, &percent) || percent < 10 || percent > 200) {
+            json_error(reply, reply_len, "rumble high", "invalid strength (10..200)");
+        } else if (command_succeeded(device_config_save_rumble_high_percent((uint16_t)percent), reply, reply_len, "rumble high")) {
+            char extra[64];
+            snprintf(extra, sizeof(extra), "\"rumble_high_percent\":%u", (unsigned)device_config_get_rumble_high_percent());
+            json_ok(reply, reply_len, "rumble high", extra);
         }
     } else if (strcmp(cmd, "reboot") == 0) {
         json_ok(reply, reply_len, "reboot", "\"reboot\":true");

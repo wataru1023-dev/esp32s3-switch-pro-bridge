@@ -37,7 +37,10 @@ void device_config_copy_ble_target(char *out, size_t capacity)
 { snprintf(out, capacity, "%s", s_target); }
 uint16_t device_config_get_report_rate_hz(void) { return s_rate; }
 const char *device_config_get_version(void) { return "5.9.14"; }
-static uint16_t s_rumble = 100;
+static uint16_t s_rumble = 100, s_rumble_high = 100;
+uint16_t device_config_get_rumble_high_percent(void) { return s_rumble_high; }
+esp_err_t device_config_save_rumble_high_percent(uint16_t percent)
+{ s_mutations++; if (s_operation_result == ESP_OK) s_rumble_high = percent; return s_operation_result; }
 uint16_t device_config_get_rumble_percent(void) { return s_rumble; }
 esp_err_t device_config_save_rumble_percent(uint16_t percent)
 { s_mutations++; if (s_operation_result == ESP_OK) s_rumble = percent; return s_operation_result; }
@@ -69,12 +72,14 @@ static void test_numeric_and_length_validation(void)
 {
     const char *invalid[] = {"axis debug on -1", "axis debug on 0", "axis debug on 4294967296",
                             "axis debug on 99999999999999999999999999", "rumble strength 9",
-                            "rumble strength 201", "rumble strength -5", "rate 99999999999999999999999999", "rate 66xyz"};
+                            "rumble strength 201", "rumble strength -5", "rumble high 9", "rate 99999999999999999999999999", "rate 66xyz"};
     unsigned before = s_mutations;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) command(invalid[i], false);
     assert(s_mutations == before);
     command("axis debug on 4294967295", true);
     assert(s_axis_interval == UINT32_MAX);
+    command("rumble high 60", true);
+    assert(s_rumble_high == 60 && s_rumble == 100);
     command("rumble strength 150", true);
     assert(s_rumble == 150 && strstr(s_reply, "\"rumble_percent\":150"));
     char long_command[150];

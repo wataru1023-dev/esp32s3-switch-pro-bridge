@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.10.2 — 2026-12-27
+
+- Add `rumble high <10..200>` to trim the high band of games that send their own HD rumble. The
+  separately tuned macOS effects are not affected.
+
 ## 5.10.1 — 2026-12-27
 
 - Play dull effects from macOS at 60 Hz. The macOS driver sends 175 Hz for dull and 186 Hz for sharp

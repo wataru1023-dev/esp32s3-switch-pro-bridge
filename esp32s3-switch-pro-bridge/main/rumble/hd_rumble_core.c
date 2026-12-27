@@ -40,7 +40,7 @@ static bool is_macos_pitch(const uint8_t data[4])
     return data[0] == 0x9c && (data[1] & 1) == 0 && data[2] == 0x44;
 }
 
-hd_sample_t hd_rumble_decode(const uint8_t data[4])
+hd_sample_t hd_rumble_decode(const uint8_t data[4], unsigned high_percent)
 {
     unsigned high_step = (data[0] | ((data[1] & 1u) << 8)) >> 2;
     hd_sample_t sample = {
@@ -53,6 +53,9 @@ hd_sample_t hd_rumble_decode(const uint8_t data[4])
     if (is_macos_pitch(data)) {
         sample.low_freq = HD_RUMBLE_MACOS_LOW_FREQ;
         sample.low_amp = (uint16_t)(sample.low_amp * HD_RUMBLE_MACOS_LOW_PERCENT / 100);
+    } else {
+        uint32_t high = sample.high_amp * high_percent / 100;
+        sample.high_amp = (uint16_t)(high > 1023 ? 1023 : high);
     }
     return sample;
 }

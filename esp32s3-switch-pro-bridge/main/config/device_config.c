@@ -12,6 +12,7 @@ static const char *TAG = "config";
 static const char *NVS_NAMESPACE = "bridge";
 static const char *KEY_REPORT_RATE = "rate_hz";
 static const char *KEY_RUMBLE = "rumble_pct";
+static const char *KEY_RUMBLE_HIGH = "rumble_high";
 static const char *KEY_BLE_AUTO = "ble_auto";
 static const char *KEY_BLE_TARGET = "ble_target";
 
@@ -28,6 +29,7 @@ static const range_t s_rumble_range = {100, 10, 200};
 
 static atomic_uint s_report_rate_hz;
 static atomic_uint s_rumble_percent;
+static atomic_uint s_rumble_high_percent;
 static atomic_bool s_ble_autoconnect;
 static char s_ble_target[BLE_TARGET_MAX_LEN];
 static portMUX_TYPE s_target_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -61,12 +63,14 @@ void device_config_init(void)
 
     uint16_t rate = s_rate_range.fallback;
     uint16_t rumble = s_rumble_range.fallback;
+    uint16_t rumble_high = s_rumble_range.fallback;
     uint8_t autoconnect = 1;
     char target[BLE_TARGET_MAX_LEN] = {0};
     nvs_handle_t handle;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         rate = load_u16(handle, KEY_REPORT_RATE, &s_rate_range);
         rumble = load_u16(handle, KEY_RUMBLE, &s_rumble_range);
+        rumble_high = load_u16(handle, KEY_RUMBLE_HIGH, &s_rumble_range);
         if (nvs_get_u8(handle, KEY_BLE_AUTO, &autoconnect) != ESP_OK) {
             autoconnect = 1;
         }
@@ -78,10 +82,11 @@ void device_config_init(void)
     }
     atomic_store(&s_report_rate_hz, rate);
     atomic_store(&s_rumble_percent, rumble);
+    atomic_store(&s_rumble_high_percent, rumble_high);
     atomic_store(&s_ble_autoconnect, autoconnect != 0);
     set_ble_target(target);
-    APP_LOGI(TAG, "config loaded: rate_hz=%u rumble=%u%% ble_auto=%s ble_target=%s",
-             (unsigned)rate, (unsigned)rumble, autoconnect ? "on" : "off",
+    APP_LOGI(TAG, "config loaded: rate_hz=%u rumble=%u%% high=%u%% ble_auto=%s ble_target=%s",
+             (unsigned)rate, (unsigned)rumble, (unsigned)rumble_high, autoconnect ? "on" : "off",
              target[0] ? target : "<scan>");
 }
 
@@ -148,6 +153,16 @@ uint16_t device_config_get_rumble_percent(void)
 esp_err_t device_config_save_rumble_percent(uint16_t percent)
 {
     return save_u16(KEY_RUMBLE, &s_rumble_percent, clamp(percent, &s_rumble_range));
+}
+
+uint16_t device_config_get_rumble_high_percent(void)
+{
+    return (uint16_t)atomic_load(&s_rumble_high_percent);
+}
+
+esp_err_t device_config_save_rumble_high_percent(uint16_t percent)
+{
+    return save_u16(KEY_RUMBLE_HIGH, &s_rumble_high_percent, clamp(percent, &s_rumble_range));
 }
 
 bool device_config_get_ble_autoconnect(void)

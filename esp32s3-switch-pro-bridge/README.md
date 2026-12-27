@@ -68,11 +68,12 @@ Serial console commands (115200 baud):
 | `rate <hz>` | Set the USB repeat rate while no new input arrives (20–1000); new input is forwarded at once |
 | `rumble` | Run a rumble self-test |
 | `rumble strength <percent>` | Set and save the rumble strength (10–200, default 100) |
+| `rumble high <percent>` | Set and save the strength of the high band alone (10–200, default 100) |
 | `reboot` | Reboot the board |
 
 These are firmware console commands, not shell commands. The default release logs avoid continuous axis and USB dumps. A board whose native USB port is also its programming port can disappear from the serial monitor when USB switches to HID; a monitor reconnect message does not by itself indicate a firmware fault.
 
-The project owner uses 5.10.1 on macOS without problems so far; long sessions, sleep / wake and Windows are not verified for it. See the [changelog](CHANGELOG.md) for what changed.
+The project owner uses 5.10.2 on macOS without problems so far; long sessions, sleep / wake and Windows are not verified for it. See the [changelog](CHANGELOG.md) for what changed.
 
 ## License
 

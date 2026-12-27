@@ -14,6 +14,8 @@ uint16_t device_config_get_report_rate_hz(void);
 esp_err_t device_config_save_report_rate_hz(uint16_t rate_hz);
 uint16_t device_config_get_rumble_percent(void);
 esp_err_t device_config_save_rumble_percent(uint16_t percent);
+uint16_t device_config_get_rumble_high_percent(void);
+esp_err_t device_config_save_rumble_high_percent(uint16_t percent);
 bool device_config_get_ble_autoconnect(void);
 esp_err_t device_config_save_ble_autoconnect(bool enabled);
 /* Copies a synchronized snapshot, always terminating a nonempty output buffer. */

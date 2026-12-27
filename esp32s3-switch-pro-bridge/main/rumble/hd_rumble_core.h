@@ -42,8 +42,9 @@ typedef struct {
     int64_t hold_until_us;
 } hd_player_t;
 
-/* Decode one motor (4 bytes) of a Switch Pro rumble frame. */
-hd_sample_t hd_rumble_decode(const uint8_t data[4]);
+/* Decode one motor (4 bytes) of a Switch Pro rumble frame. high_percent trims the
+ * high band of hosts that choose their own pitches; macOS effects are pretuned. */
+hd_sample_t hd_rumble_decode(const uint8_t data[4], unsigned high_percent);
 /* Apply the user's strength setting and the safety limit. */
 hd_sample_t hd_rumble_scale(hd_sample_t sample, unsigned percent);
 

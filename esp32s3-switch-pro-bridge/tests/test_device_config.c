@@ -52,6 +52,9 @@ esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
 esp_err_t nvs_get_u16(nvs_handle_t handle, const char *key, uint16_t *value)
 {
     assert(handle == 1);
+    if (strcmp(key, "rumble_high") == 0) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
     if (strcmp(key, "rumble_pct") == 0) {
         *value = s_disk_rumble;
         return s_disk_rumble ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
@@ -148,6 +151,7 @@ static void test_defaults_and_save_failures(void)
     assert(device_config_get_report_rate_hz() == 66);
     assert(device_config_get_ble_autoconnect());
     assert(device_config_get_rumble_percent() == 100);
+    assert(device_config_get_rumble_high_percent() == 100);
     assert_target("");
     assert(strcmp(device_config_get_version(), "test-build-version") == 0);
 

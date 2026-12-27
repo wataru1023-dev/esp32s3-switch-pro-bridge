@@ -20,25 +20,25 @@ static void test_pitch_matches_in_hertz(void)
 {
     for (unsigned step = 0; step < 128; step++) {
         uint8_t data[4] = {(uint8_t)(step << 2), (uint8_t)(step >> 6), (uint8_t)step, 0x40};
-        hd_sample_t s = hd_rumble_decode(data);
+        hd_sample_t s = hd_rumble_decode(data, 100);
         double low = 10.0 * pow(2.0, (step + 0x40) / 32.0);
         double high = 10.0 * pow(2.0, (step + 0x60) / 32.0);
         assert(fabs(pro2_hz(s.low_freq) / low - 1) < 0.01);
         assert(fabs(pro2_hz(s.high_freq) / high - 1) < 0.01);
     }
     /* The default bands: 160 Hz and 320 Hz, the latter the Pro2's own idle code. */
-    hd_sample_t s = hd_rumble_decode((uint8_t[]) {0x00, 0x01, 0x40, 0x40});
+    hd_sample_t s = hd_rumble_decode((uint8_t[]) {0x00, 0x01, 0x40, 0x40}, 100);
     assert(lround(pro2_hz(s.low_freq)) == 160 && s.high_freq == 0x1e1);
 }
 
 static void test_amplitudes(void)
 {
-    assert(hd_rumble_decode((uint8_t[]) {0, 1, 0x40, 0x40}).low_amp == 0);
-    assert(hd_rumble_decode((uint8_t[]) {0, 0, 0, 0}).low_amp == 0);
+    assert(hd_rumble_decode((uint8_t[]) {0, 1, 0x40, 0x40}, 100).low_amp == 0);
+    assert(hd_rumble_decode((uint8_t[]) {0, 0, 0, 0}, 100).low_amp == 0);
     int previous_low = -1, previous_high = -1;
     for (int index = 0; index <= 100; index++) {
         uint8_t data[4] = {0, (uint8_t)(index * 2), (uint8_t)((index & 1) << 7), (uint8_t)(0x40 + index / 2)};
-        hd_sample_t s = hd_rumble_decode(data);
+        hd_sample_t s = hd_rumble_decode(data, 100);
         assert(s.low_amp == s.high_amp); /* Same loudness scale in both bands. */
         assert(s.low_amp > previous_low && s.high_amp > previous_high);
         previous_low = s.low_amp;
@@ -48,21 +48,30 @@ static void test_amplitudes(void)
     }
     assert(previous_low == 1023);
     /* Values beyond the documented safe range stay at full scale. */
-    hd_sample_t s = hd_rumble_decode((uint8_t[]) {0, 0xfe, 0x80, 0xff});
+    hd_sample_t s = hd_rumble_decode((uint8_t[]) {0, 0xfe, 0x80, 0xff}, 100);
     assert(s.low_amp == 1023 && s.high_amp == 1023);
 }
 
 static void test_macos_low_band_is_deepened(void)
 {
     /* The driver's bytes for intensity 1.0: dull, sharp, and its neutral frame. */
-    hd_sample_t dull = hd_rumble_decode((uint8_t[]) {0x9c, 0x00, 0x44, 0x72});
-    hd_sample_t sharp = hd_rumble_decode((uint8_t[]) {0x9c, 0xc8, 0x44, 0x40});
+    hd_sample_t dull = hd_rumble_decode((uint8_t[]) {0x9c, 0x00, 0x44, 0x72}, 100);
+    hd_sample_t sharp = hd_rumble_decode((uint8_t[]) {0x9c, 0xc8, 0x44, 0x40}, 100);
     assert(fabs(pro2_hz(dull.low_freq) - 60) < 1.5 && dull.high_amp == 0);
     assert(dull.low_amp == 1023 * HD_RUMBLE_MACOS_LOW_PERCENT / 100);
     assert(fabs(pro2_hz(sharp.high_freq) - 186) < 2 && sharp.high_amp == 1023 && sharp.low_amp == 0);
     /* A host that chooses another pitch keeps it, at full strength. */
-    hd_sample_t other = hd_rumble_decode((uint8_t[]) {0x9c, 0x01, 0x44, 0x72});
+    hd_sample_t other = hd_rumble_decode((uint8_t[]) {0x9c, 0x01, 0x44, 0x72}, 100);
     assert(fabs(pro2_hz(other.low_freq) - 174.5) < 2 && other.low_amp == 1023);
+}
+
+static void test_high_band_trim(void)
+{
+    const uint8_t game[4] = {0x00, 0xc9, 0x40, 0x72}, mac[4] = {0x9c, 0xc8, 0x44, 0x40};
+    hd_sample_t s = hd_rumble_decode(game, 60);
+    assert(s.high_amp == 613 && s.low_amp == 1023 && s.high_freq == 0x1e1);
+    assert(hd_rumble_decode(game, 200).high_amp == 1023);
+    assert(hd_rumble_decode(mac, 60).high_amp == 1023);
 }
 
 static void test_strength_and_limit(void)
@@ -133,6 +142,7 @@ int main(void)
     test_pitch_matches_in_hertz();
     test_amplitudes();
     test_macos_low_band_is_deepened();
+    test_high_band_trim();
     test_strength_and_limit();
     test_playback();
     puts("HD rumble tests passed");

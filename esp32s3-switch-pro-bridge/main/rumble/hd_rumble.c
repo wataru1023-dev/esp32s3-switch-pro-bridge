@@ -40,7 +40,8 @@ void hd_rumble_host_frame(const uint8_t data[8])
     APP_LOGD(TAG, "host %02x %02x %02x %02x | %02x %02x %02x %02x",
              data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
     if (!s_self_test) {
-        play((hd_frame_t) {hd_rumble_decode(data), hd_rumble_decode(data + 4)});
+        unsigned high = device_config_get_rumble_high_percent();
+        play((hd_frame_t) {hd_rumble_decode(data, high), hd_rumble_decode(data + 4, high)});
     }
 }
 
